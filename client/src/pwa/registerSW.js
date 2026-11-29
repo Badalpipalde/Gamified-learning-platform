@@ -78,6 +78,9 @@ export function registerAppServiceWorker() {
         }
       };
 
+      // Check immediately on load so deployed updates apply promptly
+      safeCheckUpdate();
+
       // Periodic hourly check + check on app resume
       checkIntervalId = window.setInterval(safeCheckUpdate, 60 * 60 * 1000);
       document.addEventListener('visibilitychange', () => {

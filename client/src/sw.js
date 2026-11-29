@@ -9,10 +9,48 @@ import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 clientsClaim();
 cleanupOutdatedCaches();
 
-// Precache Vite-built app shell & static assets
-precacheAndRoute(self.__WB_MANIFEST);
+// Precache Vite-built static assets (keep directoryIndex null so navigation uses Network-First below)
+precacheAndRoute(self.__WB_MANIFEST, {
+  directoryIndex: null,
+  cleanURLs: false,
+});
 
-// Activate new service worker immediately only when user confirms update prompt
+// Automatically upgrade users stuck on legacy (pre-refactor) Service Workers while keeping future updates safe
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const cacheNames = await caches.keys();
+        const hasLegacyRuntimeCache = cacheNames.some(
+          (name) => name === 'api-cache' || name === 'google-fonts-cache' || name === 'gstatic-fonts-cache'
+        );
+        let hasLegacyPrecache = false;
+        for (const name of cacheNames) {
+          if (name.startsWith('workbox-precache')) {
+            const cache = await caches.open(name);
+            const keys = await cache.keys();
+            if (keys.some((req) => req.url.endsWith('/registerSW.js'))) {
+              hasLegacyPrecache = true;
+              break;
+            }
+          }
+        }
+        if (hasLegacyRuntimeCache || hasLegacyPrecache) {
+          await Promise.all([
+            caches.delete('api-cache'),
+            caches.delete('google-fonts-cache'),
+            caches.delete('gstatic-fonts-cache'),
+          ]);
+          await self.skipWaiting();
+        }
+      } catch {
+        // Ignore cache inspection error during install
+      }
+    })()
+  );
+});
+
+// Activate new service worker immediately when user confirms update prompt
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') {
     self.skipWaiting();
