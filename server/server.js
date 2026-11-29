@@ -1,5 +1,6 @@
 require('dotenv').config();
 const express = require('express');
+const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
@@ -32,6 +33,8 @@ app.use(
   cors({
     origin: process.env.CLIENT_URL || 'http://localhost:5173',
     credentials: true,
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Idempotency-Key', 'X-Expected-Updated-At'],
+    exposedHeaders: ['X-Idempotent-Replay'],
   })
 );
 
@@ -62,9 +65,15 @@ app.use('/api/coding', codingRoutes);
 app.use('/api/games', gamesRoutes);
 app.use('/api/chat', chatRoutes);
 
-// Health check
+// Health check (verifies both server responsiveness and active MongoDB connection)
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.setHeader('Cache-Control', 'no-store');
+  const dbReady = mongoose.connection.readyState === 1;
+  res.status(dbReady ? 200 : 503).json({
+    status: dbReady ? 'ok' : 'degraded',
+    db: dbReady ? 'connected' : 'disconnected',
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // 404 handler

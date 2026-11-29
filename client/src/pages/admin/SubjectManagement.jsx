@@ -1,6 +1,13 @@
-import { useState, useEffect } from 'react';
-import api from '../../services/api';
-import { getCached, setCached, invalidateCache } from '../../utils/cache';
+import { useState, useEffect, useCallback } from 'react';
+import { fetchWithOfflineCache, mutateOfflineFirst } from '../../services/offlineApi';
+import { getCached } from '../../utils/cache';
+
+function makeTempId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `temp_subj_${crypto.randomUUID()}`;
+  }
+  return `temp_subj_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function SubjectManagement() {
   const cached = getCached('admin:subjects', 60_000);
@@ -8,29 +15,37 @@ function SubjectManagement() {
   const [loading, setLoading] = useState(!cached?.data);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  
+
   const [formData, setFormData] = useState({
     nameEn: '',
     nameHi: '',
     slug: '',
-    icon: '📚'
+    icon: '📚',
   });
 
-  const fetchSubjects = async () => {
+  const fetchSubjects = useCallback(async () => {
     try {
-      const { data } = await api.get('/admin/subjects');
-      setSubjects(data);
-      setCached('admin:subjects', data);
+      const res = await fetchWithOfflineCache('admin:subjects', '/admin/subjects', {
+        entityType: 'subjectList',
+        onHydrate: (cachedData) => setSubjects(cachedData),
+      });
+      setSubjects(res.data);
     } catch (err) {
       console.error('Failed to load subjects', err);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchSubjects();
-  }, []);
+    const t = setTimeout(() => void fetchSubjects(), 0);
+    const onSynced = () => void fetchSubjects();
+    window.addEventListener('vq:sync-updated', onSynced);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('vq:sync-updated', onSynced);
+    };
+  }, [fetchSubjects]);
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -41,28 +56,55 @@ function SubjectManagement() {
     setError('');
     setSuccess('');
 
+    const payload = {
+      name: {
+        en: formData.nameEn.trim(),
+        hi: formData.nameHi.trim(),
+      },
+      slug: formData.slug.trim().toLowerCase(),
+      icon: formData.icon.trim() || '📚',
+    };
+
+    const tempId = makeTempId();
+    const optimisticSubject = {
+      _id: tempId,
+      _tempId: tempId,
+      _syncStatus: 'pending',
+      ...payload,
+    };
+
     try {
-      await api.post('/admin/subjects', {
-        name: {
-          en: formData.nameEn,
-          hi: formData.nameHi
-        },
-        slug: formData.slug,
-        icon: formData.icon
+      const res = await mutateOfflineFirst({
+        entityType: 'subject',
+        actionLabel: `Create Subject: ${payload.name.en}`,
+        method: 'POST',
+        url: '/admin/subjects',
+        payload,
+        tempId,
+        cacheKey: 'admin:subjects',
+        invalidatePrefixes: ['quizzes:subjects', 'dashboard:admin'],
+        defaultCacheValue: subjects,
+        optimisticUpdate: (prev) => [...(Array.isArray(prev) ? prev : []), optimisticSubject],
       });
-      
-      setSuccess('Subject created successfully!');
+
+      if (Array.isArray(res.data)) setSubjects(res.data);
+      setSuccess(
+        res.queued
+          ? 'Subject saved offline — will sync automatically when connected!'
+          : 'Subject created successfully!'
+      );
       setFormData({ nameEn: '', nameHi: '', slug: '', icon: '📚' });
-      invalidateCache('quizzes:subjects');
-      invalidateCache('dashboard:admin');
-      fetchSubjects();
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to create subject');
+      setError(err.response?.data?.message || err.message || 'Failed to create subject');
     }
   };
 
   if (loading) {
-    return <div className="loader"><div className="spinner"></div></div>;
+    return (
+      <div className="loader">
+        <div className="spinner"></div>
+      </div>
+    );
   }
 
   return (
@@ -78,7 +120,9 @@ function SubjectManagement() {
           <h3 style={{ marginBottom: 'var(--space-4)' }}>Create New Subject</h3>
           <form onSubmit={handleSubmit}>
             <div className="form-group">
-              <label className="form-label" htmlFor="nameEn">Name (English)</label>
+              <label className="form-label" htmlFor="nameEn">
+                Name (English)
+              </label>
               <input
                 type="text"
                 id="nameEn"
@@ -89,9 +133,11 @@ function SubjectManagement() {
                 required
               />
             </div>
-            
+
             <div className="form-group">
-              <label className="form-label" htmlFor="nameHi">Name (Hindi)</label>
+              <label className="form-label" htmlFor="nameHi">
+                Name (Hindi)
+              </label>
               <input
                 type="text"
                 id="nameHi"
@@ -102,9 +148,11 @@ function SubjectManagement() {
                 required
               />
             </div>
-            
+
             <div className="form-group">
-              <label className="form-label" htmlFor="slug">Slug (e.g., science)</label>
+              <label className="form-label" htmlFor="slug">
+                Slug (e.g., science)
+              </label>
               <input
                 type="text"
                 id="slug"
@@ -115,9 +163,11 @@ function SubjectManagement() {
                 required
               />
             </div>
-            
+
             <div className="form-group">
-              <label className="form-label" htmlFor="icon">Emoji Icon</label>
+              <label className="form-label" htmlFor="icon">
+                Emoji Icon
+              </label>
               <input
                 type="text"
                 id="icon"
@@ -130,7 +180,17 @@ function SubjectManagement() {
             </div>
 
             {error && <div className="auth-error">{error}</div>}
-            {success && <div style={{ color: 'var(--color-success)', marginBottom: 'var(--space-4)', fontSize: 'var(--font-size-sm)' }}>{success}</div>}
+            {success && (
+              <div
+                style={{
+                  color: 'var(--color-success)',
+                  marginBottom: 'var(--space-4)',
+                  fontSize: 'var(--font-size-sm)',
+                }}
+              >
+                {success}
+              </div>
+            )}
 
             <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
               Create Subject
@@ -149,7 +209,14 @@ function SubjectManagement() {
                 <div className="activity-item" key={s._id}>
                   <div className="activity-icon">{s.icon}</div>
                   <div className="activity-info">
-                    <div className="activity-title">{s.name.en} / {s.name.hi}</div>
+                    <div className="activity-title">
+                      {s.name?.en} / {s.name?.hi}{' '}
+                      {s._syncStatus === 'pending' && (
+                        <span className="pwa-sync-badge-inline pwa-sync-badge-inline--pending">
+                          Pending
+                        </span>
+                      )}
+                    </div>
                     <div className="activity-meta">Slug: {s.slug}</div>
                   </div>
                 </div>

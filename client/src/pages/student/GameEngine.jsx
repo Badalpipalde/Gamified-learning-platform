@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import api from '../../services/api';
-import { invalidateCache } from '../../utils/cache';
+import { fetchWithOfflineCache, mutateOfflineFirst } from '../../services/offlineApi';
+import { updateOfflineEntity } from '../../offline/offlineStorage';
+import { getActiveOwnerId } from '../../offline/db';
 import MathRunner from '../../components/games/MathRunner';
 import LogicMaze from '../../components/games/LogicMaze';
 import VirtualLab from '../../components/games/VirtualLab';
@@ -152,6 +153,7 @@ function GameEngine() {
   const [codeBlockFeedback, setCodeBlockFeedback] = useState(null);
   const [selectedOption, setSelectedOption] = useState(null);
   const [roundResult, setRoundResult] = useState(null); // null | { isCorrect, xpAwarded, answer }
+  const [xpSyncState, setXpSyncState] = useState(null); // null | 'synced' | 'queued'
 
   // Refs prevent stale score/XP on final submission or duplicate callbacks per round
   const xpRef = useRef(0);
@@ -167,15 +169,20 @@ function GameEngine() {
 
     const loadQuestions = async () => {
       try {
-        const { data } = await api.get(`/games/${gameSlug}/questions?limit=5`);
+        const res = await fetchWithOfflineCache(
+          `games:questions:${gameSlug}`,
+          `/games/${gameSlug}/questions?limit=5`,
+          { entityType: 'gameQuestions', maxAgeMs: 5 * 60_000 }
+        );
         if (!active) return;
+        const data = res.data;
         const list = data && data.length > 0 ? data : FALLBACK_DB[gameSlug] || FALLBACK_DB['math-battle'];
         setQuestions(list);
         if (gameSlug === 'code-blocks') {
           setCurrentBlocks(buildBlocksForQuestion(list[0]));
         }
       } catch (err) {
-        console.error('Failed to load game questions', err);
+        console.error('Failed to load game questions, using built-in set', err);
         if (!active) return;
         const fallbacks = FALLBACK_DB[gameSlug] || FALLBACK_DB['math-battle'];
         setQuestions(fallbacks);
@@ -202,18 +209,37 @@ function GameEngine() {
 
   const finishGame = async (finalXp, finalCorrect, totalCount) => {
     setGameState('finished');
+    const ownerId = getActiveOwnerId();
+
     try {
-      await api.post('/games/submit', {
-        gameSlug,
-        xpEarned: finalXp,
-        correctAnswers: finalCorrect,
-        totalQuestions: totalCount,
+      if (finalXp > 0 && ownerId) {
+        // Optimistically update locally cached student points if dashboard was cached
+        await updateOfflineEntity(
+          'dashboard:student',
+          (prev) =>
+            prev ? { ...prev, totalPoints: (prev.totalPoints || 0) + finalXp } : prev,
+          { ownerId, entityType: 'dashboard' }
+        );
+      }
+
+      const result = await mutateOfflineFirst({
+        ownerId,
+        entityType: 'game_score',
+        actionLabel: `Save Game XP (${gameSlug}: +${finalXp} XP)`,
+        method: 'POST',
+        url: '/games/submit',
+        payload: {
+          gameSlug,
+          xpEarned: finalXp,
+          correctAnswers: finalCorrect,
+          totalQuestions: totalCount,
+        },
+        invalidatePrefixes: ['dashboard:', 'leaderboard:', 'profile:'],
       });
-      invalidateCache('dashboard:');
-      invalidateCache('leaderboard:');
-      invalidateCache('profile:');
+      setXpSyncState(result.queued ? 'queued' : 'synced');
     } catch (err) {
       console.error('Failed to submit game score', err);
+      setXpSyncState('queued');
     }
   };
 
@@ -311,6 +337,16 @@ function GameEngine() {
           <div className="game-results-icon">🏆</div>
           <div className="game-results-title">Game Complete!</div>
           <p>Great job! Here is how you did:</p>
+          {xpSyncState === 'queued' && (
+            <div className="badge badge-warning" style={{ marginTop: 'var(--space-2)' }}>
+              XP saved locally — will sync automatically when connected
+            </div>
+          )}
+          {xpSyncState === 'synced' && (
+            <div className="badge badge-success" style={{ marginTop: 'var(--space-2)' }}>
+              XP synced to your account ✓
+            </div>
+          )}
 
           <div className="game-results-stats">
             <div className="stat-box">

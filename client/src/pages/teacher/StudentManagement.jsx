@@ -1,11 +1,14 @@
-import { useState, useEffect } from 'react';
-import { useAuth } from '../../context/AuthContext';
+import { useState, useEffect, useCallback } from 'react';
 import api from '../../services/api';
-import { getCached, setCached } from '../../utils/cache';
+import { fetchWithOfflineCache, mutateOfflineFirst } from '../../services/offlineApi';
+import { useNetworkStatus } from '../../hooks/useNetworkStatus';
+import { getCached } from '../../utils/cache';
 import '../../assets/styles/pages/manage.css';
 
 function StudentManagement() {
-  const { user } = useAuth();
+  const net = useNetworkStatus();
+  const isOnline = net.browserOnline && net.serverReachable;
+
   const cachedClasses = getCached('teacher:classes', 120_000);
   const initialClassId = cachedClasses?.data?.[0]?._id || '';
   const cachedStudents = initialClassId
@@ -24,55 +27,77 @@ function StudentManagement() {
     rollNo: '',
   });
   const [formError, setFormError] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Fetch teacher's classes
-  useEffect(() => {
-    let active = true;
-    const fetchClasses = async () => {
-      try {
-        const { data } = await api.get('/classes/my');
-        if (!active) return;
-        setClasses(data);
-        setCached('teacher:classes', data);
-        if (data.length > 0 && !selectedClass) {
-          setSelectedClass(data[0]._id);
-        }
-      } catch (err) {
-        console.error('Failed to fetch classes:', err);
-      } finally {
-        if (active) setLoading(false);
+  const fetchClasses = useCallback(async () => {
+    try {
+      const res = await fetchWithOfflineCache('teacher:classes', '/classes/my', {
+        entityType: 'classList',
+        maxAgeMs: 120_000,
+        onHydrate: (cachedData) => {
+          setClasses(cachedData);
+          if (cachedData.length > 0 && !selectedClass) {
+            setSelectedClass(cachedData[0]._id);
+          }
+          setLoading(false);
+        },
+      });
+      setClasses(res.data);
+      if (res.data.length > 0 && !selectedClass) {
+        setSelectedClass(res.data[0]._id);
       }
-    };
-    fetchClasses();
-    return () => { active = false; };
-  }, []);
-
-  // Fetch students when class is selected
-  useEffect(() => {
-    if (!selectedClass) return;
-    const cached = getCached(`teacher:students:${selectedClass}`, 60_000);
-    if (cached?.data) {
-      setStudents(cached.data);
+    } catch (err) {
+      console.error('Failed to fetch classes:', err);
+    } finally {
+      setLoading(false);
     }
-
-    let active = true;
-    const fetchStudents = async () => {
-      try {
-        const { data } = await api.get(`/classes/${selectedClass}/students`);
-        if (!active) return;
-        setStudents(data);
-        setCached(`teacher:students:${selectedClass}`, data);
-      } catch (err) {
-        console.error('Failed to fetch students:', err);
-      }
-    };
-    fetchStudents();
-    return () => { active = false; };
   }, [selectedClass]);
 
+  const fetchStudents = useCallback(async (classId) => {
+    if (!classId) return;
+    try {
+      const res = await fetchWithOfflineCache(
+        `teacher:students:${classId}`,
+        `/classes/${classId}/students`,
+        {
+          entityType: 'studentList',
+          onHydrate: (cachedData) => setStudents(cachedData),
+        }
+      );
+      setStudents(res.data);
+    } catch (err) {
+      console.error('Failed to fetch students:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    const t = setTimeout(() => void fetchClasses(), 0);
+    return () => clearTimeout(t);
+  }, [fetchClasses]);
+
+  useEffect(() => {
+    if (!selectedClass) return;
+    const t = setTimeout(() => void fetchStudents(selectedClass), 0);
+    return () => clearTimeout(t);
+  }, [selectedClass, fetchStudents]);
+
+  useEffect(() => {
+    const onSynced = () => {
+      if (selectedClass) void fetchStudents(selectedClass);
+    };
+    window.addEventListener('vq:sync-updated', onSynced);
+    return () => window.removeEventListener('vq:sync-updated', onSynced);
+  }, [selectedClass, fetchStudents]);
+
+  // Creating an account sends a password -> intentionally online-only so passwords are never persisted in IndexedDB
   const handleAddStudent = async (e) => {
     e.preventDefault();
+    if (!isOnline) {
+      setFormError('Adding a new student account requires an active internet connection (passwords are never saved offline).');
+      return;
+    }
+
     setFormError('');
     setSubmitting(true);
 
@@ -80,43 +105,61 @@ function StudentManagement() {
       await api.post(`/students/class/${selectedClass}/students`, form);
       setForm({ name: '', email: '', password: '', rollNo: '' });
       setShowForm(false);
-      // Refresh students
-      const { data } = await api.get(`/classes/${selectedClass}/students`);
-      setStudents(data);
+      await fetchStudents(selectedClass);
     } catch (err) {
-      setFormError(
-        err.response?.data?.message || 'Failed to add student'
-      );
+      setFormError(err.response?.data?.message || 'Failed to add student');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleToggleActive = async (studentId, currentlyActive) => {
-    const action = currentlyActive ? 'deactivate' : 'activate';
-    const confirmMsg = currentlyActive
+  const handleToggleActive = async (student) => {
+    const action = student.active ? 'deactivate' : 'activate';
+    const confirmMsg = student.active
       ? 'Deactivate this student? They will lose access and parent links will be revoked.'
       : 'Reactivate this student?';
 
     if (!window.confirm(confirmMsg)) return;
+    setInfoMsg('');
 
     try {
-      await api.patch(`/students/${studentId}/${action}`);
-      const { data } = await api.get(`/classes/${selectedClass}/students`);
-      setStudents(data);
+      const res = await mutateOfflineFirst({
+        entityType: 'student_status',
+        actionLabel: `${student.active ? 'Deactivate' : 'Activate'} ${student.name}`,
+        method: 'PATCH',
+        url: `/students/${student._id}/${action}`,
+        expectedUpdatedAt: student._syncStatus ? null : student.updatedAt,
+        cacheKey: `teacher:students:${selectedClass}`,
+        invalidatePrefixes: ['dashboard:teacher'],
+        defaultCacheValue: students,
+        optimisticUpdate: (prev) =>
+          (Array.isArray(prev) ? prev : []).map((s) =>
+            s._id === student._id ? { ...s, active: !student.active, _syncStatus: 'pending' } : s
+          ),
+      });
+      if (Array.isArray(res.data)) setStudents(res.data);
+      if (res.queued) {
+        setInfoMsg('Student status update saved locally and queued for sync.');
+      }
     } catch (err) {
-      alert(err.response?.data?.message || `Failed to ${action} student`);
+      alert(err.response?.data?.message || err.message || `Failed to ${action} student`);
     }
   };
 
+  // Password updates are online-only for security
   const handleChangePassword = async (studentId, studentName) => {
+    if (!isOnline) {
+      alert('Changing passwords requires an active internet connection so passwords are never saved in offline storage.');
+      return;
+    }
+
     const newPassword = window.prompt(`Enter new password for ${studentName} (min 6 characters):`);
     if (!newPassword) return;
     if (newPassword.length < 6) {
       alert('Password must be at least 6 characters long.');
       return;
     }
-    
+
     try {
       await api.patch(`/students/${studentId}/password`, { password: newPassword });
       alert('Password updated successfully');
@@ -125,15 +168,28 @@ function StudentManagement() {
     }
   };
 
-  const handleRemoveStudent = async (studentId) => {
+  const handleRemoveStudent = async (student) => {
     if (!window.confirm('Are you sure you want to permanently remove this student?')) return;
-    
+    setInfoMsg('');
+
     try {
-      await api.delete(`/students/${studentId}`);
-      const { data } = await api.get(`/classes/${selectedClass}/students`);
-      setStudents(data);
+      const res = await mutateOfflineFirst({
+        entityType: 'student',
+        actionLabel: `Remove Student: ${student.name}`,
+        method: 'DELETE',
+        url: `/students/${student._id}`,
+        cacheKey: `teacher:students:${selectedClass}`,
+        invalidatePrefixes: ['dashboard:teacher'],
+        defaultCacheValue: students,
+        optimisticUpdate: (prev) =>
+          (Array.isArray(prev) ? prev : []).filter((s) => s._id !== student._id),
+      });
+      if (Array.isArray(res.data)) setStudents(res.data);
+      if (res.queued) {
+        setInfoMsg('Removal queued offline — will sync automatically when connected.');
+      }
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to remove student');
+      alert(err.response?.data?.message || err.message || 'Failed to remove student');
     }
   };
 
@@ -169,6 +225,12 @@ function StudentManagement() {
         <p>Manage students in your class.</p>
       </div>
 
+      {infoMsg && (
+        <div className="badge badge-warning" style={{ marginBottom: 'var(--space-4)', width: '100%' }}>
+          {infoMsg}
+        </div>
+      )}
+
       {/* Class selector */}
       {classes.length > 1 && (
         <div className="form-group" style={{ maxWidth: '280px', marginBottom: 'var(--space-6)' }}>
@@ -198,10 +260,7 @@ function StudentManagement() {
             <div className="stat-card-label">Inactive</div>
           </div>
         </div>
-        <button
-          className="btn btn-primary"
-          onClick={() => setShowForm(!showForm)}
-        >
+        <button className="btn btn-primary" onClick={() => setShowForm(!showForm)}>
           {showForm ? '✕ Cancel' : '+ Add Student'}
         </button>
       </div>
@@ -209,6 +268,11 @@ function StudentManagement() {
       {showForm && (
         <div className="card" style={{ marginBottom: 'var(--space-6)' }}>
           <h3 style={{ marginBottom: 'var(--space-4)' }}>New Student</h3>
+          {!isOnline && (
+            <div className="auth-error">
+              Creating student accounts requires internet access (passwords cannot be stored offline).
+            </div>
+          )}
           {formError && <div className="auth-error">{formError}</div>}
           <form onSubmit={handleAddStudent}>
             <div className="form-grid-2">
@@ -221,9 +285,7 @@ function StudentManagement() {
                   className="form-input"
                   type="text"
                   value={form.name}
-                  onChange={(e) =>
-                    setForm({ ...form, name: e.target.value })
-                  }
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
                   required
                 />
               </div>
@@ -237,9 +299,7 @@ function StudentManagement() {
                   type="text"
                   placeholder="e.g. 5A-01"
                   value={form.rollNo}
-                  onChange={(e) =>
-                    setForm({ ...form, rollNo: e.target.value })
-                  }
+                  onChange={(e) => setForm({ ...form, rollNo: e.target.value })}
                 />
               </div>
             </div>
@@ -252,9 +312,7 @@ function StudentManagement() {
                 className="form-input"
                 type="email"
                 value={form.email}
-                onChange={(e) =>
-                  setForm({ ...form, email: e.target.value })
-                }
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
                 required
               />
             </div>
@@ -267,18 +325,12 @@ function StudentManagement() {
                 className="form-input"
                 type="password"
                 value={form.password}
-                onChange={(e) =>
-                  setForm({ ...form, password: e.target.value })
-                }
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
                 minLength={6}
                 required
               />
             </div>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={submitting}
-            >
+            <button type="submit" className="btn btn-primary" disabled={submitting || !isOnline}>
               {submitting ? 'Adding...' : 'Add Student'}
             </button>
           </form>
@@ -308,13 +360,16 @@ function StudentManagement() {
                 <tr key={s._id}>
                   <td>{s.rollNo || '—'}</td>
                   <td style={{ fontWeight: 'var(--font-weight-medium)' }}>
-                    {s.name}
+                    {s.name}{' '}
+                    {s._syncStatus === 'pending' && (
+                      <span className="pwa-sync-badge-inline pwa-sync-badge-inline--pending">
+                        Pending
+                      </span>
+                    )}
                   </td>
                   <td>{s.email}</td>
                   <td>
-                    <span
-                      className={`badge ${s.active ? 'badge-success' : 'badge-danger'}`}
-                    >
+                    <span className={`badge ${s.active ? 'badge-success' : 'badge-danger'}`}>
                       <span
                         className={`status-dot ${s.active ? 'active' : 'inactive'}`}
                         style={{ marginRight: '6px' }}
@@ -323,30 +378,26 @@ function StudentManagement() {
                     </span>
                   </td>
                   <td>
-                    <span className="badge badge-accent">
-                      {s.totalPoints || 0} pts
-                    </span>
+                    <span className="badge badge-accent">{s.totalPoints || 0} pts</span>
                   </td>
                   <td>
                     <div className="actions-cell" style={{ display: 'flex', gap: '8px' }}>
                       <button
                         className={`btn btn-sm ${s.active ? 'btn-danger' : 'btn-primary'}`}
-                        onClick={() =>
-                          handleToggleActive(s._id, s.active)
-                        }
+                        onClick={() => void handleToggleActive(s)}
                       >
                         {s.active ? 'Deactivate' : 'Activate'}
                       </button>
                       <button
                         className="btn btn-sm"
                         style={{ backgroundColor: 'var(--color-accent)', color: 'white', border: 'none' }}
-                        onClick={() => handleChangePassword(s._id, s.name)}
+                        onClick={() => void handleChangePassword(s._id, s.name)}
                       >
                         Password
                       </button>
                       <button
                         className="btn btn-sm btn-danger"
-                        onClick={() => handleRemoveStudent(s._id)}
+                        onClick={() => void handleRemoveStudent(s)}
                       >
                         Remove
                       </button>

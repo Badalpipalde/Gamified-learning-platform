@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const protect = require('../middleware/auth');
 const authorize = require('../middleware/roles');
 const validate = require('../middleware/validate');
+const idempotency = require('../middleware/idempotency');
 const { getGameQuestions, submitGameScore } = require('../controllers/gamesController');
 
 const router = express.Router();
@@ -21,6 +22,7 @@ router.post(
     body('totalQuestions').isInt({ min: 1 }),
   ],
   validate,
+  idempotency,
   submitGameScore
 );
 

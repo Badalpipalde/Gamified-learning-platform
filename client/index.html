@@ -3,14 +3,30 @@
 
 <head>
   <meta charset="UTF-8" />
-  <link rel="icon" type="image/png" href="/src/img/logo.png" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/png" href="/pwa-192x192.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description"
-    content="VidyaQuest — Gamified learning platform for rural education. Quizzes, coding challenges, and progress tracking." />
+    content="VidyaQuest — Gamified learning platform for rural education. Quizzes, coding challenges, mini-games, and offline-first progress tracking." />
   <meta name="theme-color" content="#2563EB" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="VidyaQuest" />
   <title>VidyaQuest — Learn, Play, Grow</title>
   <script>
     (function () {
+      window.__vqDeferredInstallPrompt = null;
+      window.__vqAppInstalled = false;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__vqDeferredInstallPrompt = e;
+        window.dispatchEvent(new CustomEvent('vq:install-prompt-captured'));
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__vqAppInstalled = true;
+        window.__vqDeferredInstallPrompt = null;
+      });
       try {
         var saved = localStorage.getItem('vq_theme');
         var theme = saved === 'dark' || saved === 'light'

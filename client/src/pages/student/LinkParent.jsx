@@ -1,13 +1,19 @@
 import { useState } from 'react';
 import api from '../../services/api';
+import { useNetworkStatus } from '../../hooks/useNetworkStatus';
 
 function LinkParent() {
+  const net = useNetworkStatus();
   const [code, setCode] = useState(null);
   const [expiresAt, setExpiresAt] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const generateCode = async () => {
+    if (!net.browserOnline || !net.serverReachable) {
+      setError('Generating a parent link code requires an active internet connection.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {

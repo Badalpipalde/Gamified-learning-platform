@@ -1,34 +1,13 @@
-import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import api from '../../services/api';
-import { getCached, setCached } from '../../utils/cache';
+import { useOfflineQuery } from '../../hooks/useOfflineQuery';
 
 function Profile() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-  const cached = getCached('profile:me', 60_000);
-  const [profileData, setProfileData] = useState(cached?.data || null);
-  const [loading, setLoading] = useState(!cached?.data);
-
-  useEffect(() => {
-    let active = true;
-    const fetchProfile = async () => {
-      try {
-        const response = await api.get('/auth/me');
-        if (!active) return;
-        setProfileData(response.data);
-        setCached('profile:me', response.data);
-      } catch (err) {
-        console.error('Failed to fetch profile', err);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    fetchProfile();
-    return () => { active = false; };
-  }, []);
+  const { data: profileData, loading } = useOfflineQuery('profile:me', '/auth/me', {
+    entityType: 'profile',
+  });
 
   const handleLogout = () => {
     logout();
@@ -113,7 +92,7 @@ function Profile() {
 
           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '15px 0', borderBottom: '1px solid var(--color-border)' }}>
             <span style={{ color: 'var(--color-text-muted)' }}>Account Created</span>
-            <span style={{ fontWeight: '500' }}>{new Date(displayUser?.createdAt || Date.now()).toLocaleDateString()}</span>
+            <span style={{ fontWeight: '500' }}>{displayUser?.createdAt ? new Date(displayUser.createdAt).toLocaleDateString() : '—'}</span>
           </div>
         </div>
 

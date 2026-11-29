@@ -1,6 +1,7 @@
 const User = require('../models/User');
 const Class = require('../models/Class');
 const protect = require('../middleware/auth');
+const { getExpectedTimestamp, hasVersionConflict } = require('../utils/conflictCheck');
 
 // @desc    Create a new teacher (admin only)
 // @route   POST /api/admin/teachers
@@ -128,7 +129,17 @@ const updateClass = async (req, res) => {
     ]);
 
     if (!cls) {
-      return res.status(404).json({ message: 'Class not found' });
+      return res.status(404).json({ message: 'Class not found', code: 'DELETED_CONFLICT' });
+    }
+
+    const expectedTs = getExpectedTimestamp(req);
+    if (hasVersionConflict(cls.updatedAt, expectedTs)) {
+      const latest = await Class.findById(cls._id).populate('teacherId', 'name email').lean();
+      return res.status(409).json({
+        message: 'Class was modified elsewhere on the server',
+        code: 'VERSION_CONFLICT',
+        serverRecord: latest,
+      });
     }
 
     if (teacherId) {
@@ -170,6 +181,11 @@ const updateClass = async (req, res) => {
 
     res.json(populated);
   } catch (err) {
+    if (err.code === 11000) {
+      return res
+        .status(400)
+        .json({ message: 'Class with same name, section, and teacher already exists' });
+    }
     console.error('UpdateClass error:', err);
     res.status(500).json({ message: 'Server error' });
   }
@@ -182,7 +198,7 @@ const deleteClass = async (req, res) => {
   try {
     const cls = await Class.findById(req.params.id).select('_id').lean();
     if (!cls) {
-      return res.status(404).json({ message: 'Class not found' });
+      return res.status(404).json({ message: 'Class already deleted on the server', code: 'DELETED_CONFLICT' });
     }
 
     await Promise.all([
@@ -193,7 +209,7 @@ const deleteClass = async (req, res) => {
       Class.deleteOne({ _id: cls._id }),
     ]);
 
-    res.json({ message: 'Class deleted' });
+    res.json({ message: 'Class deleted', _id: cls._id });
   } catch (err) {
     console.error('DeleteClass error:', err);
     res.status(500).json({ message: 'Server error' });
@@ -207,7 +223,7 @@ const deleteTeacher = async (req, res) => {
   try {
     const teacher = await User.findOne({ _id: req.params.id, role: 'teacher' }).select('_id').lean();
     if (!teacher) {
-      return res.status(404).json({ message: 'Teacher not found' });
+      return res.status(404).json({ message: 'Teacher already removed from the server', code: 'DELETED_CONFLICT' });
     }
 
     await Promise.all([

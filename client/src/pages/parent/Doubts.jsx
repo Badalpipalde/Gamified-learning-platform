@@ -1,31 +1,11 @@
-import { useState, useEffect } from 'react';
-import api from '../../services/api';
-import { getCached, setCached } from '../../utils/cache';
+import { useOfflineQuery } from '../../hooks/useOfflineQuery';
 import '../../assets/styles/pages/doubts.css';
 
 function ParentDoubts() {
-  const cached = getCached('doubts:parent', 60_000);
-  const [doubts, setDoubts] = useState(cached?.data || []);
-  const [loading, setLoading] = useState(!cached?.data);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    const fetchDoubts = async () => {
-      try {
-        const { data } = await api.get('/doubts/parent');
-        if (!active) return;
-        setDoubts(data);
-        setCached('doubts:parent', data);
-      } catch (err) {
-        if (active && !cached?.data) setError('Failed to load doubts.');
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    fetchDoubts();
-    return () => { active = false; };
-  }, []);
+  const { data: doubts, loading, error } = useOfflineQuery('doubts:parent', '/doubts/parent', {
+    entityType: 'doubtList',
+    initialData: [],
+  });
 
   if (loading) {
     return (

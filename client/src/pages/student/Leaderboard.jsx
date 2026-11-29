@@ -1,7 +1,5 @@
-import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import api from '../../services/api';
-import { getCached, setCached } from '../../utils/cache';
+import { useOfflineQuery } from '../../hooks/useOfflineQuery';
 import '../../assets/styles/pages/quiz.css';
 
 const RANK_ICONS = ['🥇', '🥈', '🥉'];
@@ -10,33 +8,12 @@ function Leaderboard() {
   const { user } = useAuth();
   const classId = user?.classId ? (typeof user.classId === 'object' ? user.classId._id : user.classId) : null;
   const cacheKey = classId ? `leaderboard:${classId}` : null;
-  const cached = cacheKey ? getCached(cacheKey, 60_000) : null;
 
-  const [leaderboard, setLeaderboard] = useState(cached?.data || []);
-  const [loading, setLoading] = useState(classId ? !cached?.data : false);
-
-  useEffect(() => {
-    if (!classId) {
-      setLoading(false);
-      return;
-    }
-
-    let active = true;
-    const fetchLeaderboard = async () => {
-      try {
-        const { data } = await api.get(`/points/leaderboard/${classId}`);
-        if (!active) return;
-        setLeaderboard(data);
-        setCached(cacheKey, data);
-      } catch (err) {
-        console.error('Failed to fetch leaderboard:', err);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    fetchLeaderboard();
-    return () => { active = false; };
-  }, [classId, cacheKey]);
+  const { data: leaderboard, loading } = useOfflineQuery(
+    cacheKey,
+    classId ? `/points/leaderboard/${classId}` : null,
+    { enabled: Boolean(classId), entityType: 'leaderboard', initialData: [] }
+  );
 
   if (loading) {
     return (

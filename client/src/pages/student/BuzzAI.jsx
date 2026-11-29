@@ -2,12 +2,15 @@ import { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import api from '../../services/api';
 import { useTheme } from '../../context/ThemeContext';
-import buzzImg from '../../img/buzz.jpeg';
-import bgImg from '../../img/bg.png';
+import { useNetworkStatus } from '../../hooks/useNetworkStatus';
+import buzzImg from '../../img/buzz.webp';
+import bgImg from '../../img/bg.webp';
 import '../../assets/styles/pages/games.css';
 
 function BuzzAI() {
   const { isDark } = useTheme();
+  const net = useNetworkStatus();
+  const isOnline = net.browserOnline && net.serverReachable;
   const [messages, setMessages] = useState([
     { role: 'assistant', content: 'Anant se bhi aage! Hi there space ranger! I am Buzz Lightyear. What would you like to learn about today?' }
   ]);
@@ -31,6 +34,18 @@ function BuzzAI() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!input.trim() || loading) {
+      focusInput();
+      return;
+    }
+
+    if (!isOnline) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: '[OFFLINE] Buzz AI requires an active internet connection to contact Star Command.',
+        },
+      ]);
       focusInput();
       return;
     }

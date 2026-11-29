@@ -2,8 +2,11 @@ import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { useSyncStatus } from '../hooks/useSyncStatus';
 import { motion } from 'framer-motion';
 import { Sun, Moon } from 'lucide-react';
+import { InstallAppButton } from '../components/pwa/InstallPrompt';
 import '../assets/styles/pages/auth.css';
 import logo from '../img/logo.png';
 
@@ -37,10 +40,16 @@ function Login() {
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
   const { isDark, toggleTheme } = useTheme();
+  const net = useNetworkStatus();
+  const sync = useSyncStatus();
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!net.browserOnline) {
+      setError('Sign in requires an active internet connection.');
+      return;
+    }
     setError('');
     setLoading(true);
 
@@ -57,7 +66,8 @@ function Login() {
       navigate(routes[user.role] || '/');
     } catch (err) {
       setError(
-        err.response?.data?.message || 'Login failed. Please try again.'
+        err.response?.data?.message ||
+          (!err.response ? 'Unable to reach server. Please check your connection.' : 'Login failed. Please try again.')
       );
     } finally {
       setLoading(false);
@@ -78,7 +88,7 @@ function Login() {
       <div className="auth-form-section">
         <div className="auth-brand">
           <div className="auth-brand-logo">
-            <img src={logo} alt="logo" style={{ width: '64px', height: '64px', objectFit: 'contain' }} />
+            <img src={logo} alt="logo" decoding="async" width="64" height="64" style={{ width: '64px', height: '64px', objectFit: 'contain' }} />
           </div>
           <span className="auth-brand-name">VidyaQuest</span>
         </div>
@@ -89,6 +99,16 @@ function Login() {
         </p>
 
         <div className="auth-card">
+          {!net.browserOnline && (
+            <div className="auth-error">
+              You are offline. Sign in requires an internet connection.
+            </div>
+          )}
+          {sync.totalActionableCount > 0 && (
+            <div className="badge badge-warning" style={{ marginBottom: 'var(--space-3)', width: '100%', justifyContent: 'center' }}>
+              {sync.totalActionableCount} offline item(s) saved — sign in to sync.
+            </div>
+          )}
           {error && <div className="auth-error">{error}</div>}
 
           <form onSubmit={handleSubmit}>
@@ -138,6 +158,10 @@ function Login() {
         <p className="auth-footer">
           Don't have an account? <Link to="/register">Sign up</Link>
         </p>
+
+        <div style={{ marginTop: 'var(--space-4)', display: 'flex', justifyContent: 'center' }}>
+          <InstallAppButton />
+        </div>
       </div>
 
       <div className="auth-hero-section" style={{ position: 'relative', overflow: 'hidden' }}>
@@ -193,7 +217,7 @@ function Login() {
         >
           <div style={{ marginBottom: 'var(--space-6)', display: 'flex', justifyContent: 'center' }}>
             <div style={{ width: '80px', height: '80px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <img src={logo} alt="logo" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+              <img src={logo} alt="logo" loading="lazy" decoding="async" width="80" height="80" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
             </div>
           </div>
           <h2 style={{ fontFamily: "'Outfit', sans-serif", fontSize: 'var(--font-size-3xl)', fontWeight: 'var(--font-weight-bold)', color: 'var(--color-text)', marginBottom: 'var(--space-4)' }}>Learn, Play, Grow.</h2>

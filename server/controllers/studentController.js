@@ -2,6 +2,54 @@ const User = require('../models/User');
 const Class = require('../models/Class');
 const ParentLink = require('../models/ParentLink');
 const protect = require('../middleware/auth');
+const { getExpectedTimestamp, hasVersionConflict } = require('../utils/conflictCheck');
+
+async function setStudentActiveState(req, res, targetActive) {
+  try {
+    const student = await User.findById(req.params.id);
+
+    if (!student || student.role !== 'student') {
+      return res.status(404).json({ message: 'Student no longer exists', code: 'DELETED_CONFLICT' });
+    }
+
+    if (student.classId) {
+      const cls = await Class.findById(student.classId).select('teacherId').lean();
+      if (!cls || cls.teacherId.toString() !== req.user._id.toString()) {
+        return res
+          .status(403)
+          .json({ message: 'Not authorized to manage this student' });
+      }
+    }
+
+    const expectedTs = getExpectedTimestamp(req);
+    if (hasVersionConflict(student.updatedAt, expectedTs)) {
+      const safeServer = await User.findById(student._id).select('-password').lean();
+      return res.status(409).json({
+        message: 'Student record was updated elsewhere on the server',
+        code: 'VERSION_CONFLICT',
+        serverRecord: safeServer,
+      });
+    }
+
+    student.active = targetActive;
+    await Promise.all([
+      student.save(),
+      ParentLink.updateMany({ studentId: student._id }, { active: targetActive }),
+    ]);
+
+    protect.invalidateUserCache(student._id);
+
+    res.json({
+      message: targetActive ? 'Student activated' : 'Student deactivated',
+      _id: student._id,
+      active: student.active,
+      updatedAt: student.updatedAt,
+    });
+  } catch (err) {
+    console.error('SetStudentActiveState error:', err);
+    res.status(500).json({ message: 'Server error' });
+  }
+}
 
 // @desc    Add a student to teacher's class (create account)
 // @route   POST /api/classes/:id/students
@@ -55,72 +103,12 @@ const addStudent = async (req, res) => {
 // @desc    Soft-delete (deactivate) a student
 // @route   PATCH /api/students/:id/deactivate
 // @access  Private/Teacher
-const deactivateStudent = async (req, res) => {
-  try {
-    const student = await User.findById(req.params.id);
-
-    if (!student || student.role !== 'student') {
-      return res.status(404).json({ message: 'Student not found' });
-    }
-
-    if (student.classId) {
-      const cls = await Class.findById(student.classId).select('teacherId').lean();
-      if (!cls || cls.teacherId.toString() !== req.user._id.toString()) {
-        return res
-          .status(403)
-          .json({ message: 'Not authorized to manage this student' });
-      }
-    }
-
-    student.active = false;
-    await Promise.all([
-      student.save(),
-      ParentLink.updateMany({ studentId: student._id }, { active: false }),
-    ]);
-
-    protect.invalidateUserCache(student._id);
-
-    res.json({ message: 'Student deactivated', _id: student._id });
-  } catch (err) {
-    console.error('DeactivateStudent error:', err);
-    res.status(500).json({ message: 'Server error' });
-  }
-};
+const deactivateStudent = (req, res) => setStudentActiveState(req, res, false);
 
 // @desc    Reactivate a student
 // @route   PATCH /api/students/:id/activate
 // @access  Private/Teacher
-const activateStudent = async (req, res) => {
-  try {
-    const student = await User.findById(req.params.id);
-
-    if (!student || student.role !== 'student') {
-      return res.status(404).json({ message: 'Student not found' });
-    }
-
-    if (student.classId) {
-      const cls = await Class.findById(student.classId).select('teacherId').lean();
-      if (!cls || cls.teacherId.toString() !== req.user._id.toString()) {
-        return res
-          .status(403)
-          .json({ message: 'Not authorized to manage this student' });
-      }
-    }
-
-    student.active = true;
-    await Promise.all([
-      student.save(),
-      ParentLink.updateMany({ studentId: student._id }, { active: true }),
-    ]);
-
-    protect.invalidateUserCache(student._id);
-
-    res.json({ message: 'Student activated', _id: student._id });
-  } catch (err) {
-    console.error('ActivateStudent error:', err);
-    res.status(500).json({ message: 'Server error' });
-  }
-};
+const activateStudent = (req, res) => setStudentActiveState(req, res, true);
 
 // @desc    Remove (delete) a student
 // @route   DELETE /api/students/:id
@@ -130,7 +118,7 @@ const deleteStudent = async (req, res) => {
     const student = await User.findById(req.params.id).select('role classId').lean();
 
     if (!student || student.role !== 'student') {
-      return res.status(404).json({ message: 'Student not found' });
+      return res.status(404).json({ message: 'Student already removed from the server', code: 'DELETED_CONFLICT' });
     }
 
     if (student.classId) {

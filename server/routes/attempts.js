@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const protect = require('../middleware/auth');
 const authorize = require('../middleware/roles');
 const validate = require('../middleware/validate');
+const idempotency = require('../middleware/idempotency');
 const { submitAttempt, getMyAttempts } = require('../controllers/attemptController');
 
 const router = express.Router();
@@ -16,6 +17,7 @@ router.post(
     body('answers').isArray({ min: 1 }).withMessage('Answers array required'),
   ],
   validate,
+  idempotency,
   submitAttempt
 );
 

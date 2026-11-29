@@ -1,37 +1,22 @@
-import { useState, useEffect } from 'react';
-import api from '../../services/api';
-import { getCached, setCached } from '../../utils/cache';
+import { useOfflineQuery } from '../../hooks/useOfflineQuery';
 
 function AdminDashboard() {
-  const cached = getCached('dashboard:admin', 60_000);
-  const [data, setData] = useState(cached?.data || null);
-  const [loading, setLoading] = useState(!cached?.data);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    const fetchDashboard = async () => {
-      try {
-        const res = await api.get('/dashboard/admin');
-        if (!active) return;
-        setData(res.data);
-        setCached('dashboard:admin', res.data);
-      } catch (err) {
-        if (active && !cached?.data) setError('Failed to load dashboard data');
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    fetchDashboard();
-    return () => { active = false; };
-  }, []);
+  const { data, loading, error } = useOfflineQuery('dashboard:admin', '/dashboard/admin', {
+    entityType: 'dashboard',
+  });
 
   if (loading) {
     return <div className="loader"><div className="spinner"></div></div>;
   }
 
-  if (error) {
-    return <div className="auth-error">{error}</div>;
+  if (error || !data) {
+    return (
+      <div className="page-container">
+        <div className="empty-state">
+          <p>{error || 'Admin statistics are not cached offline yet.'}</p>
+        </div>
+      </div>
+    );
   }
 
   return (

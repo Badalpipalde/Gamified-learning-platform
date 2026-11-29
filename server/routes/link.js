@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const protect = require('../middleware/auth');
 const authorize = require('../middleware/roles');
 const validate = require('../middleware/validate');
+const idempotency = require('../middleware/idempotency');
 const {
   generateLinkCode,
   redeemLinkCode,
@@ -34,6 +35,6 @@ router.post(
 router.get('/children', protect, authorize('parent'), getLinkedChildren);
 
 // Parent unlinks child
-router.delete('/children/:studentId', protect, authorize('parent'), unlinkChild);
+router.delete('/children/:studentId', protect, authorize('parent'), idempotency, unlinkChild);
 
 module.exports = router;

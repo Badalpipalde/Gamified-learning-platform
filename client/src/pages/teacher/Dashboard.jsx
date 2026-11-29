@@ -1,37 +1,15 @@
-import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { useAuth } from '../../context/AuthContext';
-import api from '../../services/api';
-import { getCached, setCached } from '../../utils/cache';
+import { useOfflineQuery } from '../../hooks/useOfflineQuery';
 import '../../assets/styles/pages/dashboard.css';
-
-const BAR_COLORS = ['#C0392B', '#E8A317', '#27AE60', '#0F5132', '#2980B9', '#8E44AD'];
 
 function TeacherDashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const cached = getCached('dashboard:teacher', 60_000);
-  const [data, setData] = useState(cached?.data || null);
-  const [loading, setLoading] = useState(!cached?.data);
-
-  useEffect(() => {
-    let active = true;
-    const fetchDashboard = async () => {
-      try {
-        const { data: d } = await api.get('/dashboard/teacher');
-        if (!active) return;
-        setData(d);
-        setCached('dashboard:teacher', d);
-      } catch (err) {
-        console.error('Dashboard error:', err);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    fetchDashboard();
-    return () => { active = false; };
-  }, []);
+  const { data, loading } = useOfflineQuery('dashboard:teacher', '/dashboard/teacher', {
+    entityType: 'dashboard',
+  });
 
   if (loading) {
     return (

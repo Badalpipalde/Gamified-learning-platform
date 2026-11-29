@@ -1,9 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
+import ErrorBoundary from './ErrorBoundary';
+import NetworkIndicator from '../pwa/NetworkIndicator';
+import OfflineBanner from '../pwa/OfflineBanner';
+import SyncIndicator from '../pwa/SyncIndicator';
+import { InstallAppButton } from '../pwa/InstallPrompt';
 import logo from '../../img/logo.png';
+import '../../assets/styles/components/pwa.css';
 import {
   LayoutDashboard,
   FileEdit,
@@ -14,15 +20,15 @@ import {
   Link as LinkIcon,
   Code,
   Users,
-  Mail,
   GraduationCap,
   School,
+  BookOpen,
   Sun,
   Moon,
-  X
+  X,
 } from 'lucide-react';
 
-// Navigation configs per role
+// Navigation configs per role (aligned strictly with registered routes in App.jsx)
 const navConfig = {
   student: [
     { label: 'Dashboard', path: '/student', icon: <LayoutDashboard size={20} />, end: true },
@@ -43,12 +49,13 @@ const navConfig = {
     { label: 'Dashboard', path: '/teacher', icon: <LayoutDashboard size={20} />, end: true },
     { label: 'Students', path: '/teacher/students', icon: <Users size={20} /> },
     { label: 'Doubts', path: '/teacher/doubts', icon: <HelpCircle size={20} /> },
-    { label: 'Messages', path: '/teacher/messages', icon: <Mail size={20} /> },
   ],
   admin: [
     { label: 'Dashboard', path: '/admin', icon: <LayoutDashboard size={20} />, end: true },
     { label: 'Teachers', path: '/admin/teachers', icon: <GraduationCap size={20} /> },
     { label: 'Classes', path: '/admin/classes', icon: <School size={20} /> },
+    { label: 'Subjects', path: '/admin/subjects', icon: <BookOpen size={20} /> },
+    { label: 'Quizzes', path: '/admin/quizzes', icon: <FileEdit size={20} /> },
   ],
 };
 
@@ -58,19 +65,8 @@ function DashboardLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const [profileOpen, setProfileOpen] = useState(false);
-
-  useEffect(() => {
-    const handleOnline = () => setIsOffline(false);
-    const handleOffline = () => setIsOffline(true);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
 
   const links = navConfig[user?.role] || [];
   const initials = user?.name
@@ -102,7 +98,7 @@ function DashboardLayout() {
         <div className="sidebar-mobile-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
             <div className="sidebar-brand-logo">
-              <img src={logo} alt="VidyaQuest" />
+              <img src={logo} alt="VidyaQuest" decoding="async" width="34" height="34" />
             </div>
             <span className="sidebar-brand-name">VidyaQuest</span>
           </div>
@@ -148,12 +144,15 @@ function DashboardLayout() {
           </button>
 
           <div className="sidebar-brand-logo">
-            <img src={logo} alt="VidyaQuest" />
+            <img src={logo} alt="VidyaQuest" decoding="async" width="34" height="34" />
           </div>
           <span className="sidebar-brand-name">VidyaQuest</span>
         </div>
 
         <div className="navbar-actions">
+          <InstallAppButton compact />
+          <NetworkIndicator onOpenSync={() => setSyncModalOpen(true)} />
+
           <button
             type="button"
             className="navbar-theme-btn"
@@ -172,7 +171,7 @@ function DashboardLayout() {
             >
               <div className="sidebar-avatar">{initials}</div>
               <div className="navbar-user-meta">
-                <span className="navbar-user-name">{user?.name || 'Student'}</span>
+                <span className="navbar-user-name">{user?.name || 'User'}</span>
                 <span className="navbar-user-email">{user?.email || ''}</span>
               </div>
             </button>
@@ -183,14 +182,16 @@ function DashboardLayout() {
                   <div style={{ fontWeight: 'var(--font-weight-semibold)', fontSize: 'var(--font-size-sm)' }}>{user?.name}</div>
                   <div style={{ fontSize: '12px', color: 'var(--color-text-muted)', wordBreak: 'break-all' }}>{user?.email}</div>
                 </div>
-                <button
-                  onClick={() => { setProfileOpen(false); navigate(`/${user?.role}/profile`); }}
-                  style={{ width: '100%', textAlign: 'left', padding: 'var(--space-2) var(--space-3)', background: 'none', border: 'none', cursor: 'pointer', fontSize: 'var(--font-size-sm)', borderRadius: 'var(--radius-sm)' }}
-                  onMouseOver={(e) => e.currentTarget.style.backgroundColor = 'var(--color-surface-raised)'}
-                  onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
-                >
-                  Your Profile
-                </button>
+                {user?.role === 'student' && (
+                  <button
+                    onClick={() => { setProfileOpen(false); navigate('/student/profile'); }}
+                    style={{ width: '100%', textAlign: 'left', padding: 'var(--space-2) var(--space-3)', background: 'none', border: 'none', cursor: 'pointer', fontSize: 'var(--font-size-sm)', borderRadius: 'var(--radius-sm)' }}
+                    onMouseOver={(e) => e.currentTarget.style.backgroundColor = 'var(--color-surface-raised)'}
+                    onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+                  >
+                    Your Profile
+                  </button>
+                )}
                 <button
                   onClick={handleLogout}
                   style={{ width: '100%', textAlign: 'left', padding: 'var(--space-2) var(--space-3)', background: 'none', border: 'none', cursor: 'pointer', fontSize: 'var(--font-size-sm)', borderRadius: 'var(--radius-sm)', color: 'var(--color-danger)' }}
@@ -207,39 +208,29 @@ function DashboardLayout() {
 
       {/* Main content */}
       <main className="layout-main">
-        {isOffline && (
-          <div style={{
-            background: 'var(--color-danger-bg)',
-            color: 'var(--color-danger)',
-            padding: 'var(--space-2) var(--space-4)',
-            textAlign: 'center',
-            fontSize: 'var(--font-size-sm)',
-            fontWeight: 'var(--font-weight-medium)',
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            gap: 'var(--space-2)'
-          }}>
-            <span>⚠️</span> You are currently offline. Some features may not be available.
-          </div>
-        )}
+        <OfflineBanner onOpenSync={() => setSyncModalOpen(true)} />
+
         <div className="layout-content-card">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.2 }}
-              style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}
-            >
-              <div style={{ flex: 1, overflowY: 'auto' }}>
-                <Outlet />
-              </div>
-            </motion.div>
-          </AnimatePresence>
+          <ErrorBoundary key={`eb:${location.pathname}`}>
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={location.pathname}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.2 }}
+                style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}
+              >
+                <div style={{ flex: 1, overflowY: 'auto' }}>
+                  <Outlet />
+                </div>
+              </motion.div>
+            </AnimatePresence>
+          </ErrorBoundary>
         </div>
       </main>
+
+      <SyncIndicator isOpen={syncModalOpen} onClose={() => setSyncModalOpen(false)} />
     </div>
   );
 }

@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { motion } from 'framer-motion';
 import { Sun, Moon } from 'lucide-react';
+import { InstallAppButton } from '../components/pwa/InstallPrompt';
 import '../assets/styles/pages/auth.css';
 import logo from '../img/logo.png';
 
@@ -46,10 +48,15 @@ function Register() {
   const [loading, setLoading] = useState(false);
   const { register } = useAuth();
   const { isDark, toggleTheme } = useTheme();
+  const net = useNetworkStatus();
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!net.browserOnline) {
+      setError('Registration requires an active internet connection.');
+      return;
+    }
     setError('');
     setLoading(true);
 
@@ -96,7 +103,7 @@ function Register() {
       <div className="auth-form-section">
         <div className="auth-brand">
           <div className="auth-brand-logo">
-            <img src={logo} alt="" style={{ width: '64px', height: '64px', objectFit: 'contain' }} />
+            <img src={logo} alt="" decoding="async" width="64" height="64" style={{ width: '64px', height: '64px', objectFit: 'contain' }} />
           </div>
           <span className="auth-brand-name">VidyaQuest</span>
         </div>
@@ -258,6 +265,10 @@ function Register() {
         <p className="auth-footer">
           Already have an account? <Link to="/login">Sign in</Link>
         </p>
+
+        <div style={{ marginTop: 'var(--space-4)', display: 'flex', justifyContent: 'center' }}>
+          <InstallAppButton />
+        </div>
       </div>
 
       <div className="auth-hero-section" style={{ position: 'relative', overflow: 'hidden' }}>
@@ -313,7 +324,7 @@ function Register() {
         >
           <div style={{ marginBottom: 'var(--space-6)', display: 'flex', justifyContent: 'center' }}>
             <div style={{ width: '80px', height: '80px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <img src={logo} alt="logo" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+              <img src={logo} alt="logo" loading="lazy" decoding="async" width="80" height="80" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
             </div>
           </div>
           <h2 style={{ fontFamily: "'Outfit', sans-serif", fontSize: 'var(--font-size-3xl)', fontWeight: 'var(--font-weight-bold)', color: 'var(--color-text)', marginBottom: 'var(--space-4)' }}>Learn, Play, Grow.</h2>

@@ -1,33 +1,48 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect, useCallback } from 'react';
 import api from '../../services/api';
-import { getCached, setCached, invalidateCache } from '../../utils/cache';
+import { fetchWithOfflineCache, mutateOfflineFirst } from '../../services/offlineApi';
+import { useNetworkStatus } from '../../hooks/useNetworkStatus';
+import { getCached, invalidateCache } from '../../utils/cache';
 
 function LinkChild() {
+  const net = useNetworkStatus();
+  const isOnline = net.browserOnline && net.serverReachable;
+
   const cachedChildren = getCached('parent:children', 60_000);
   const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [children, setChildren] = useState(cachedChildren?.data || []);
-  const navigate = useNavigate();
 
-  const fetchChildren = async () => {
+  const fetchChildren = useCallback(async () => {
     try {
-      const { data } = await api.get('/link/children');
-      setChildren(data);
-      setCached('parent:children', data);
+      const res = await fetchWithOfflineCache('parent:children', '/link/children', {
+        entityType: 'childList',
+        onHydrate: (cachedData) => setChildren(cachedData),
+      });
+      setChildren(res.data);
     } catch (err) {
       console.error('Failed to fetch children', err);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchChildren();
-  }, []);
+    const t = setTimeout(() => void fetchChildren(), 0);
+    const onSynced = () => void fetchChildren();
+    window.addEventListener('vq:sync-updated', onSynced);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('vq:sync-updated', onSynced);
+    };
+  }, [fetchChildren]);
 
   const handleLink = async (e) => {
     e.preventDefault();
+    if (!isOnline) {
+      setError('Redeeming a 6-character link code requires an active internet connection.');
+      return;
+    }
     if (!code || code.length !== 6) {
       setError('Please enter a valid 6-character code');
       return;
@@ -43,7 +58,7 @@ function LinkChild() {
       setCode('');
       invalidateCache('dashboard:parent');
       invalidateCache('doubts:parent');
-      fetchChildren();
+      await fetchChildren();
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to link account');
     } finally {
@@ -55,12 +70,24 @@ function LinkChild() {
     if (!window.confirm(`Are you sure you want to unlink ${studentName}?`)) return;
 
     try {
-      await api.delete(`/link/children/${studentId}`);
-      invalidateCache('dashboard:parent');
-      invalidateCache('doubts:parent');
-      fetchChildren();
+      const res = await mutateOfflineFirst({
+        entityType: 'parent_link',
+        actionLabel: `Unlink Child: ${studentName}`,
+        method: 'DELETE',
+        url: `/link/children/${studentId}`,
+        tempIdRef: studentId,
+        cacheKey: 'parent:children',
+        invalidatePrefixes: ['dashboard:parent', 'doubts:parent'],
+        defaultCacheValue: children,
+        optimisticUpdate: (prev) =>
+          (Array.isArray(prev) ? prev : []).filter((c) => c._id !== studentId),
+      });
+      if (Array.isArray(res.data)) setChildren(res.data);
+      if (res.queued) {
+        setSuccess(`Unlink for ${studentName} queued offline — will sync automatically.`);
+      }
     } catch (err) {
-      alert('Failed to unlink child');
+      alert(err.response?.data?.message || 'Failed to unlink child');
     }
   };
 
@@ -68,7 +95,7 @@ function LinkChild() {
     <div className="page-container">
       <div className="page-header">
         <h1>Link Child</h1>
-        <p>Enter the code from your child's account to link them.</p>
+        <p>Enter the code from your child&apos;s account to link them.</p>
       </div>
 
       <div className="dash-grid">
@@ -76,7 +103,9 @@ function LinkChild() {
           <h3 style={{ marginBottom: 'var(--space-4)' }}>Link New Child</h3>
           <form onSubmit={handleLink}>
             <div className="form-group">
-              <label className="form-label" htmlFor="code">6-Character Code</label>
+              <label className="form-label" htmlFor="code">
+                6-Character Code
+              </label>
               <input
                 type="text"
                 id="code"
@@ -87,12 +116,27 @@ function LinkChild() {
                 maxLength={6}
               />
             </div>
-            
-            {error && <div className="auth-error">{error}</div>}
-            {success && <div style={{ color: 'var(--color-success)', marginBottom: 'var(--space-4)', fontSize: 'var(--font-size-sm)' }}>{success}</div>}
 
-            <button type="submit" className="btn btn-primary" disabled={loading} style={{ width: '100%' }}>
-              {loading ? 'Linking...' : 'Link Child'}
+            {error && <div className="auth-error">{error}</div>}
+            {success && (
+              <div
+                style={{
+                  color: 'var(--color-success)',
+                  marginBottom: 'var(--space-4)',
+                  fontSize: 'var(--font-size-sm)',
+                }}
+              >
+                {success}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={loading || !isOnline}
+              style={{ width: '100%' }}
+            >
+              {loading ? 'Linking...' : isOnline ? 'Link Child' : 'Online Required to Redeem'}
             </button>
           </form>
         </div>
@@ -111,9 +155,9 @@ function LinkChild() {
                       Level {child.level} · {child.totalPoints} pts
                     </div>
                   </div>
-                  <button 
+                  <button
                     className="btn btn-ghost btn-sm"
-                    onClick={() => handleUnlink(child._id, child.name)}
+                    onClick={() => void handleUnlink(child._id, child.name)}
                     style={{ color: 'var(--color-danger)' }}
                   >
                     Unlink

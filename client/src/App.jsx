@@ -4,6 +4,9 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import DashboardLayout from './components/common/DashboardLayout';
+import InstallPrompt from './components/pwa/InstallPrompt';
+import UpdatePrompt from './components/pwa/UpdatePrompt';
+import './assets/styles/components/pwa.css';
 
 // Auth pages (eager for instant initial paint)
 import Login from './pages/Login';
@@ -159,6 +162,8 @@ function App() {
           </Routes>
         </Suspense>
       </BrowserRouter>
+      <InstallPrompt />
+      <UpdatePrompt />
     </AuthProvider>
     </ThemeProvider>
   );

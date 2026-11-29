@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const { register, login, getMe, updateLanguage } = require('../controllers/authController');
 const protect = require('../middleware/auth');
 const validate = require('../middleware/validate');
+const idempotency = require('../middleware/idempotency');
 
 const router = express.Router();
 
@@ -40,6 +41,7 @@ router.patch(
   protect,
   [body('language').isIn(['en', 'hi']).withMessage('Language must be en or hi')],
   validate,
+  idempotency,
   updateLanguage
 );
 

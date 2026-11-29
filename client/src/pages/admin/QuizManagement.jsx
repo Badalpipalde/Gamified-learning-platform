@@ -1,44 +1,10 @@
-import { useState, useEffect } from 'react';
-import api from '../../services/api';
-import { getCached, setCached } from '../../utils/cache';
+import { useOfflineQuery } from '../../hooks/useOfflineQuery';
 
 function QuizManagement() {
-  const cachedQuizzes = getCached('admin:quizzes', 60_000);
-  const cachedSubjects = getCached('admin:subjects', 60_000);
-
-  const [quizzes, setQuizzes] = useState(cachedQuizzes?.data || []);
-  const [subjects, setSubjects] = useState(cachedSubjects?.data || []);
-  const [loading, setLoading] = useState(!cachedQuizzes?.data || !cachedSubjects?.data);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  
-  const [formData, setFormData] = useState({
-    subjectId: '',
-    titleEn: '',
-    titleHi: '',
-    level: 1,
+  const { data: quizzes, loading } = useOfflineQuery('admin:quizzes', '/admin/quizzes', {
+    entityType: 'quizList',
+    initialData: [],
   });
-
-  const fetchData = async () => {
-    try {
-      const [quizRes, subjRes] = await Promise.all([
-        api.get('/admin/quizzes'),
-        api.get('/admin/subjects')
-      ]);
-      setQuizzes(quizRes.data);
-      setSubjects(subjRes.data);
-      setCached('admin:quizzes', quizRes.data);
-      setCached('admin:subjects', subjRes.data);
-    } catch (err) {
-      console.error('Failed to load data', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchData();
-  }, []);
 
   if (loading) {
     return <div className="loader"><div className="spinner"></div></div>;

@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const protect = require('../middleware/auth');
 const authorize = require('../middleware/roles');
 const validate = require('../middleware/validate');
+const idempotency = require('../middleware/idempotency');
 const {
   createTeacher,
   getTeachers,
@@ -33,7 +34,7 @@ router.post(
 );
 
 router.get('/teachers', getTeachers);
-router.delete('/teachers/:id', deleteTeacher);
+router.delete('/teachers/:id', idempotency, deleteTeacher);
 
 // Class management
 router.post(
@@ -43,6 +44,7 @@ router.post(
     body('teacherId').isMongoId().withMessage('Valid teacher ID is required'),
   ],
   validate,
+  idempotency,
   createClass
 );
 
@@ -55,10 +57,11 @@ router.put(
     body('teacherId').optional().isMongoId().withMessage('Valid teacher ID is required'),
   ],
   validate,
+  idempotency,
   updateClass
 );
 
-router.delete('/classes/:id', deleteClass);
+router.delete('/classes/:id', idempotency, deleteClass);
 
 // Subject management
 const {
@@ -78,6 +81,7 @@ router.post(
     body('slug').trim().notEmpty().withMessage('Slug is required'),
   ],
   validate,
+  idempotency,
   createSubject
 );
 
@@ -93,6 +97,7 @@ router.post(
     body('level').isInt({ min: 1, max: 5 }).withMessage('Level must be 1-5'),
   ],
   validate,
+  idempotency,
   createQuiz
 );
 

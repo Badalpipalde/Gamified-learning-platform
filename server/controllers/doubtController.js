@@ -1,6 +1,15 @@
 const Doubt = require('../models/Doubt');
 const Class = require('../models/Class');
 const ParentLink = require('../models/ParentLink');
+const { getExpectedTimestamp, hasVersionConflict } = require('../utils/conflictCheck');
+
+async function getPopulatedDoubt(id) {
+  return Doubt.findById(id)
+    .populate('studentId', 'name rollNo')
+    .populate('subjectId', 'name icon')
+    .populate('replies.userId', 'name role')
+    .lean();
+}
 
 // @desc    Create a new doubt
 // @route   POST /api/doubts
@@ -22,7 +31,8 @@ const createDoubt = async (req, res) => {
       description,
     });
 
-    res.status(201).json(doubt);
+    const populated = await getPopulatedDoubt(doubt._id);
+    res.status(201).json(populated);
   } catch (err) {
     console.error('CreateDoubt error:', err);
     res.status(500).json({ message: 'Server error' });
@@ -101,6 +111,90 @@ const getParentDoubts = async (req, res) => {
   }
 };
 
+// @desc    Update own doubt (Student only, conflict-aware)
+// @route   PATCH /api/doubts/:id
+// @access  Private/Student
+const updateDoubt = async (req, res) => {
+  try {
+    const { title, description, subjectId } = req.body;
+    const doubt = await Doubt.findById(req.params.id);
+
+    if (!doubt) {
+      return res.status(404).json({ message: 'Doubt was deleted on the server', code: 'DELETED_CONFLICT' });
+    }
+
+    if (doubt.studentId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Not authorized' });
+    }
+
+    if (doubt.status === 'closed') {
+      return res.status(409).json({
+        message: 'Doubt was closed by teacher and cannot be edited',
+        code: 'CONFLICT_CLOSED',
+        serverRecord: await getPopulatedDoubt(doubt._id),
+      });
+    }
+
+    const expectedTs = getExpectedTimestamp(req);
+    if (hasVersionConflict(doubt.updatedAt, expectedTs)) {
+      return res.status(409).json({
+        message: 'This doubt was modified elsewhere on the server',
+        code: 'VERSION_CONFLICT',
+        serverRecord: await getPopulatedDoubt(doubt._id),
+      });
+    }
+
+    if (title !== undefined) doubt.title = title;
+    if (description !== undefined) doubt.description = description;
+    if (subjectId !== undefined) doubt.subjectId = subjectId || undefined;
+
+    await doubt.save();
+    res.json(await getPopulatedDoubt(doubt._id));
+  } catch (err) {
+    console.error('UpdateDoubt error:', err);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
+// @desc    Delete own open doubt without replies (Student only)
+// @route   DELETE /api/doubts/:id
+// @access  Private/Student
+const deleteDoubt = async (req, res) => {
+  try {
+    const doubt = await Doubt.findById(req.params.id);
+    if (!doubt) {
+      return res.status(404).json({ message: 'Doubt already deleted on the server', code: 'DELETED_CONFLICT' });
+    }
+
+    if (doubt.studentId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Not authorized' });
+    }
+
+    if (doubt.status !== 'open' || doubt.replies.length > 0) {
+      return res.status(409).json({
+        message: 'Cannot delete a doubt after replies or status updates',
+        code: 'VERSION_CONFLICT',
+        serverRecord: await getPopulatedDoubt(doubt._id),
+      });
+    }
+
+    const expectedTs = getExpectedTimestamp(req);
+    if (hasVersionConflict(doubt.updatedAt, expectedTs)) {
+      return res.status(409).json({
+        message: 'Doubt changed on the server',
+        code: 'VERSION_CONFLICT',
+        serverRecord: await getPopulatedDoubt(doubt._id),
+      });
+    }
+
+    await Doubt.deleteOne({ _id: doubt._id });
+    res.json({ message: 'Doubt deleted', _id: doubt._id });
+  } catch (err) {
+    console.error('DeleteDoubt error:', err);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
 // @desc    Add a reply to a doubt (Student or Teacher)
 // @route   POST /api/doubts/:id/replies
 // @access  Private/Student,Teacher
@@ -110,7 +204,7 @@ const addReply = async (req, res) => {
     const doubt = await Doubt.findById(req.params.id);
 
     if (!doubt) {
-      return res.status(404).json({ message: 'Doubt not found' });
+      return res.status(404).json({ message: 'Doubt no longer exists on the server', code: 'DELETED_CONFLICT' });
     }
 
     if (req.user.role === 'student' && doubt.studentId.toString() !== req.user._id.toString()) {
@@ -124,6 +218,14 @@ const addReply = async (req, res) => {
       }
     }
 
+    if (doubt.status === 'closed') {
+      return res.status(409).json({
+        message: 'Doubt was closed before this offline reply could sync',
+        code: 'CONFLICT_CLOSED',
+        serverRecord: await getPopulatedDoubt(doubt._id),
+      });
+    }
+
     doubt.replies.push({
       userId: req.user._id,
       text,
@@ -134,13 +236,7 @@ const addReply = async (req, res) => {
     }
 
     await doubt.save();
-
-    const updatedDoubt = await Doubt.findById(req.params.id)
-      .populate('studentId', 'name rollNo')
-      .populate('subjectId', 'name icon')
-      .populate('replies.userId', 'name role')
-      .lean();
-
+    const updatedDoubt = await getPopulatedDoubt(req.params.id);
     res.status(201).json(updatedDoubt);
   } catch (err) {
     console.error('AddReply error:', err);
@@ -157,7 +253,7 @@ const changeStatus = async (req, res) => {
     const doubt = await Doubt.findById(req.params.id);
 
     if (!doubt) {
-      return res.status(404).json({ message: 'Doubt not found' });
+      return res.status(404).json({ message: 'Doubt no longer exists on the server', code: 'DELETED_CONFLICT' });
     }
 
     const isTeacherOfClass = await Class.exists({ _id: doubt.classId, teacherId: req.user._id });
@@ -165,10 +261,19 @@ const changeStatus = async (req, res) => {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
+    const expectedTs = getExpectedTimestamp(req);
+    if (hasVersionConflict(doubt.updatedAt, expectedTs)) {
+      return res.status(409).json({
+        message: 'Doubt was modified by another update on the server',
+        code: 'VERSION_CONFLICT',
+        serverRecord: await getPopulatedDoubt(doubt._id),
+      });
+    }
+
     doubt.status = status;
     await doubt.save();
 
-    res.json(doubt);
+    res.json(await getPopulatedDoubt(doubt._id));
   } catch (err) {
     console.error('ChangeStatus error:', err);
     res.status(500).json({ message: 'Server error' });
@@ -180,6 +285,8 @@ module.exports = {
   getStudentDoubts,
   getTeacherDoubts,
   getParentDoubts,
+  updateDoubt,
+  deleteDoubt,
   addReply,
   changeStatus,
 };

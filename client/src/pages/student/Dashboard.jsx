@@ -1,9 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { useAuth } from '../../context/AuthContext';
-import api from '../../services/api';
-import { getCached, setCached } from '../../utils/cache';
+import { useOfflineQuery } from '../../hooks/useOfflineQuery';
 import { Flame, Star, Trophy, BookOpen, Clock, ChevronRight } from 'lucide-react';
 import '../../assets/styles/pages/dashboard.css';
 
@@ -22,27 +21,13 @@ function timeAgo(date) {
 function StudentDashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const cached = getCached('dashboard:student', 60_000);
-  const [data, setData] = useState(cached?.data || null);
-  const [loading, setLoading] = useState(!cached?.data);
-
-  useEffect(() => {
-    let active = true;
-    const fetchDashboard = async () => {
-      try {
-        const { data: d } = await api.get('/dashboard/student');
-        if (!active) return;
-        setData(d);
-        setCached('dashboard:student', d);
-      } catch (err) {
-        console.error('Dashboard error:', err);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    fetchDashboard();
-    return () => { active = false; };
-  }, []);
+  const [greeting] = useState(() => {
+    const h = new Date().getHours();
+    return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  });
+  const { data, loading } = useOfflineQuery('dashboard:student', '/dashboard/student', {
+    entityType: 'dashboard',
+  });
 
   if (loading) {
     return (
@@ -56,7 +41,7 @@ function StudentDashboard() {
     return (
       <div className="page-container">
         <div className="empty-state">
-          <p>Failed to load dashboard. Please try again.</p>
+          <p>Dashboard data is not available offline yet. Reconnect once to load it.</p>
         </div>
       </div>
     );
@@ -69,7 +54,6 @@ function StudentDashboard() {
   }));
 
   const firstName = user?.name?.split(' ')[0] || 'Student';
-  const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening';
 
   return (
     <div className="page-container">

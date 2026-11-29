@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const protect = require('../middleware/auth');
 const authorize = require('../middleware/roles');
 const validate = require('../middleware/validate');
+const idempotency = require('../middleware/idempotency');
 const {
   addStudent,
   deactivateStudent,
@@ -34,6 +35,7 @@ router.patch(
   '/:id/deactivate',
   protect,
   authorize('teacher'),
+  idempotency,
   deactivateStudent
 );
 
@@ -42,6 +44,7 @@ router.patch(
   '/:id/activate',
   protect,
   authorize('teacher'),
+  idempotency,
   activateStudent
 );
 
@@ -50,6 +53,7 @@ router.delete(
   '/:id',
   protect,
   authorize('teacher'),
+  idempotency,
   deleteStudent
 );
 
